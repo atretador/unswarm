@@ -460,7 +460,7 @@ type openCodeConfig struct {
 
 type openCodeProvider struct {
 	Name    string                   `json:"name"`
-	API     string                   `json:"api"`
+	NPM     string                   `json:"npm"`
 	Options openCodeOptions          `json:"options"`
 	Models  map[string]openCodeModel `json:"models"`
 }
@@ -511,7 +511,7 @@ func writeOpenCodeConfig(_ *cobra.Command, w *output.Writer, target, backendURL,
 
 	provider := openCodeProvider{
 		Name: "Unswarm",
-		API:  "openai",
+		NPM:  "@ai-sdk/openai-compatible",
 		Options: openCodeOptions{
 			BaseURL: backendURL + "/v1",
 			APIKey:  secret,

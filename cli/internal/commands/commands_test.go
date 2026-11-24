@@ -6308,7 +6308,7 @@ func TestMergeProviderPreservesKeyOrder(t *testing.T) {
 	existing := []byte(`{"zeta":1,"alpha":2,"provider":{"zzz":{"name":"z"},"unswarm":{"name":"old"}}}`)
 
 	merged, err := mergeProviderIntoConfig(existing, "provider", "unswarm", openCodeProvider{
-		Name: "Unswarm", API: "openai",
+		Name: "Unswarm", NPM: "@ai-sdk/openai-compatible",
 		Options: openCodeOptions{BaseURL: "http://localhost:22301/v1", APIKey: "k"},
 		Models:  map[string]openCodeModel{},
 	})
