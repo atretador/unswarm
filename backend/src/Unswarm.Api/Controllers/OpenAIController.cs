@@ -86,6 +86,7 @@ public sealed class OpenAIController : ControllerBase
                 ParameterSize = m.ParameterSize,
                 Quantization = m.Quantization,
                 ContextWindow = m.ContextWindow,
+                MaxOutputTokens = m.MaxOutputTokens,
                 ContainerImage = m.ContainerImage,
                 Status = m.Status.ToString().ToLowerInvariant(),
                 SupportedThinkingEfforts = DeserializeThinkingEfforts(m.SupportedThinkingEffortsJson),
