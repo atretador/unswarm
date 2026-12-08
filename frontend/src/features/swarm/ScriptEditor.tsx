@@ -287,7 +287,7 @@ function ScriptCard({
           <Button
             variant={isSelected ? "primary" : "secondary"}
             size="sm"
-            className="flex-1"
+            className="min-w-0 flex-1"
             onClick={(e) => {
               e.stopPropagation();
               onSelect();
@@ -304,10 +304,9 @@ function ScriptCard({
             onEdit();
           }}
           title={t('script.editContent')}
-          className={isRegistered ? "" : "opacity-0 transition-opacity group-hover:opacity-100"}
+          className={isRegistered ? "" : "opacity-60 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"}
         >
           <Pencil className="size-3" />
-          {t('script.editContent', { ns: 'common' })}
         </Button>
         <Button
           variant="ghost"
@@ -317,7 +316,7 @@ function ScriptCard({
             onDelete();
           }}
           title={t('script.deleteScript')}
-          className="text-[var(--color-status-error)] opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-status-error)_10%,transparent)]"
+          className="text-[var(--color-status-error)] opacity-60 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-status-error)_10%,transparent)]"
         >
           <Trash2 className="size-3" />
         </Button>
