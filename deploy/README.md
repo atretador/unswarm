@@ -235,3 +235,18 @@ proxy all traffic (`/`, `/api`, `/v1`, `/ws`, `/health`) to the backend over
 a client has seen an HTTPS response it will refuse plain HTTP — put the TLS
 layer in place before exposing the stack beyond loopback. Cookies are issued
 with `Secure` policy regardless, so dashboard sign-in only works over HTTPS.
+
+## Backend as a user systemd service (instead of Docker)
+
+Running the backend natively (not in a container) lets it use host runtimes and
+scripts directly. Template: `deploy/unswarm-backend.user.service`.
+
+```bash
+dotnet publish backend/src/Unswarm.Api -c Release -o ~/.local/share/unswarm/app
+(cd frontend && pnpm build) && cp -r frontend/dist ~/.local/share/unswarm/app/wwwroot
+cp deploy/unswarm-backend.user.service ~/.config/systemd/user/unswarm.service
+systemctl --user daemon-reload && systemctl --user enable --now unswarm
+```
+
+Data lives in `~/.config/unswarm` (SQLite DB + DataProtection keys). Needs the
+ASP.NET Core 10 runtime (`DOTNET_ROOT` in the unit points at `~/.dotnet`).
