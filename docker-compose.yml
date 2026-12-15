@@ -7,7 +7,9 @@ services:
       dockerfile: backend/Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:22301:5014"
+      # Host interface/port are configurable in .env (defaults: loopback only).
+      # Set UNSWARM_BIND_ADDRESS to a LAN/VPN IP (or 0.0.0.0) to expose it.
+      - "${UNSWARM_BIND_ADDRESS:-127.0.0.1}:${UNSWARM_PORT:-22301}:5014"
     volumes:
       # Persistent app data: SQLite DB + DataProtection key ring
       # ($HOME=/data → /data/.config/unswarm/unswarm.db and .../keys).

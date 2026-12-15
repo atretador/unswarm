@@ -250,3 +250,22 @@ systemctl --user daemon-reload && systemctl --user enable --now unswarm
 
 Data lives in `~/.config/unswarm` (SQLite DB + DataProtection keys). Needs the
 ASP.NET Core 10 runtime (`DOTNET_ROOT` in the unit points at `~/.dotnet`).
+
+By default the unit listens on loopback only. To expose it on a LAN or VPN
+interface without editing the unit, create `~/.config/unswarm/unswarm.env`:
+
+```bash
+ASPNETCORE_URLS=http://127.0.0.1:22301;http://<lan-or-vpn-ip>:22301
+```
+
+Then apply it:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user restart unswarm
+```
+
+For Docker Compose, set `UNSWARM_BIND_ADDRESS` (and optionally `UNSWARM_PORT`)
+in `.env`. Exposing the backend beyond loopback should be paired with TLS
+termination at a reverse proxy; the auth cookie is `Secure` regardless, so
+dashboard sign-in requires HTTPS.

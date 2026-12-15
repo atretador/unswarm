@@ -685,7 +685,9 @@ Environment variables:
 |----------|-------------|---------|
 | `UNSWARM_ADMIN_PASSWORD` | Bootstrap/reset the admin password on first run (alternative to the `--admin-setup` flag) | (unset) |
 | `PROMETHEUS_SCRAPE_TOKEN` | Bearer token required to scrape `GET /metrics`. Unset: loopback-only access (127.0.0.1 / ::1); remote scrapers get 403 | (unset) |
-| `ASPNETCORE_URLS` | Listening URLs | `http://localhost:5014` |
+| `ASPNETCORE_URLS` | Listening URLs (semicolon-separated; systemd template defaults to loopback `:22301`, override in `~/.config/unswarm/unswarm.env`) | `http://localhost:5014` |
+| `UNSWARM_BIND_ADDRESS` | Docker Compose host interface to publish the backend on (`127.0.0.1`, a LAN/VPN IP, or `0.0.0.0`) | `127.0.0.1` |
+| `UNSWARM_PORT` | Docker Compose host port for the backend | `22301` |
 
 Settings in `appsettings.json`:
 
