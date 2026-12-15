@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Unswarm.Api.Controllers;
@@ -90,6 +91,48 @@ public sealed class OpenAIControllerInferenceTests
         return new StreamReader(body).ReadToEnd();
     }
 
+    private sealed class OneByteAtATimeStream(byte[] bytes) : Stream
+    {
+        private int _offset;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => bytes.Length;
+        public override long Position { get => _offset; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_offset >= bytes.Length || count <= 0) return 0;
+            buffer[offset] = bytes[_offset++];
+            return 1;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_offset >= bytes.Length || buffer.Length == 0) return ValueTask.FromResult(0);
+            buffer.Span[0] = bytes[_offset++];
+            return ValueTask.FromResult(1);
+        }
+    }
+
+    private sealed class ThrowingReadStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("body read failed");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<int>(new IOException("body read failed"));
+    }
+
     private async Task<ModelDefinition> SeedModelAsync(
         string id,
         string name,
@@ -176,6 +219,88 @@ public sealed class OpenAIControllerInferenceTests
         var result = await CreateController("not-json").ChatCompletions(CancellationToken.None);
 
         Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ChatCompletions_UnreadableBody_Returns400BodyUnreadableAndDoesNotForward()
+    {
+        _cloudStore.Seed("prov-1", "openai", authType: 0);
+        var ctrl = CreateController(body: null);
+        _context.Request.Body = new ThrowingReadStream();
+
+        var result = await ctrl.ChatCompletions(CancellationToken.None);
+
+        var bad = Assert.IsType<BadRequestObjectResult>(result);
+        var error = JsonSerializer.SerializeToElement(bad.Value);
+        Assert.Equal("request.bodyUnreadable", error.GetProperty("errorKey").GetString());
+        Assert.Empty(_cloudForwarding.Forwarded);
+    }
+
+    [Fact]
+    public async Task ChatCompletions_H2cUpgradeHeaders_ForwardFullBodyWithoutHopByHopHeaders()
+    {
+        _cloudStore.Seed("prov-1", "openai", authType: 0);
+        const string body = """{"model":"cloud/openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}""";
+        var ctrl = CreateController(body);
+        _context.Request.Headers["Connection"] = "Upgrade, HTTP2-Settings, X-Connection-Scoped";
+        _context.Request.Headers["Upgrade"] = "h2c";
+        _context.Request.Headers["HTTP2-Settings"] = "AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA";
+        _context.Request.Headers["Transfer-Encoding"] = "chunked";
+        _context.Request.Headers["Authorization"] = "Bearer caller-secret";
+        _context.Request.Headers["X-Connection-Scoped"] = "drop";
+        _context.Request.Headers["X-Correlation-Id"] = "corr-1";
+
+        var result = await ctrl.ChatCompletions(CancellationToken.None);
+
+        Assert.IsType<EmptyResult>(result);
+        var forward = Assert.Single(_cloudForwarding.Forwarded);
+        Assert.Equal(body, forward.RequestBody);
+        var headers = Assert.Single(_cloudForwarding.ForwardedHeaders);
+        Assert.NotNull(headers);
+        Assert.Equal("corr-1", headers!["X-Correlation-Id"]);
+        Assert.DoesNotContain("Connection", headers.Keys, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Upgrade", headers.Keys, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("HTTP2-Settings", headers.Keys, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Transfer-Encoding", headers.Keys, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Authorization", headers.Keys, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("X-Connection-Scoped", headers.Keys, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChatCompletions_FragmentedChunkedFraming_ReadsWholeBody()
+    {
+        _cloudStore.Seed("prov-1", "openai", authType: 0);
+        const string body = """{"model":"cloud/openai/gpt-4o","stream":false,"messages":[{"role":"user","content":"chunked"}]}""";
+        var ctrl = CreateController();
+        _context.Request.Body = new OneByteAtATimeStream(Encoding.UTF8.GetBytes(body));
+        _context.Request.Headers["Transfer-Encoding"] = "chunked";
+
+        var result = await ctrl.ChatCompletions(CancellationToken.None);
+
+        Assert.IsType<EmptyResult>(result);
+        var forward = Assert.Single(_cloudForwarding.Forwarded);
+        Assert.Equal(body, forward.RequestBody);
+        var headers = Assert.Single(_cloudForwarding.ForwardedHeaders);
+        Assert.NotNull(headers);
+        Assert.DoesNotContain("Transfer-Encoding", headers.Keys, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ChatCompletions_LocalRoute_FragmentedChunkedBody_ReadsWholeBody()
+    {
+        await SeedModelAsync("m-1", "llama-3");
+        const string body = """{"model":"llama-3","messages":[{"role":"user","content":"local chunked"}]}""";
+        var ctrl = CreateController();
+        _context.Request.Body = new OneByteAtATimeStream(Encoding.UTF8.GetBytes(body));
+        _context.Request.Headers["Transfer-Encoding"] = "chunked";
+
+        var result = await ctrl.ChatCompletions(CancellationToken.None);
+
+        Assert.IsType<EmptyResult>(result);
+        var enqueued = Assert.Single(_scheduler.EnqueuedRequests);
+        Assert.Equal(body, enqueued.OriginalJson);
+        Assert.NotNull(enqueued.ForwardedHeaders);
+        Assert.DoesNotContain("Transfer-Encoding", enqueued.ForwardedHeaders!.Keys, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]

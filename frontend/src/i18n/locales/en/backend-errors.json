@@ -31,6 +31,7 @@
   "cloudProviders.connectFailed": "Failed to connect to provider.",
   "cloudProviders.requestTimeout": "Upstream request timed out.",
   "cloudProviders.upstreamError": "Upstream returned {{statusCode}}",
+  "request.bodyUnreadable": "Could not read request body",
   "inference.invalidJson": "Invalid JSON: 'model' field required",
   "inference.modelAccessDenied": "API key does not have access to model '{{model}}'.",
   "inference.cloudRequestFailed": "Cloud inference request failed",

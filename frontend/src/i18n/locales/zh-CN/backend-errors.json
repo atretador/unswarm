@@ -31,6 +31,7 @@
   "cloudProviders.connectFailed": "连接提供方失败。",
   "cloudProviders.requestTimeout": "上游请求超时。",
   "cloudProviders.upstreamError": "上游返回 {{statusCode}}",
+  "request.bodyUnreadable": "无法读取请求体",
   "inference.invalidJson": "无效 JSON：'model' 字段为必填项",
   "inference.modelAccessDenied": "API 密钥无权访问模型 '{{model}}'。",
   "inference.cloudRequestFailed": "云推理请求失败",

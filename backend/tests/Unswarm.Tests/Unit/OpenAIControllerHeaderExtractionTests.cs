@@ -223,6 +223,33 @@ public sealed class OpenAIControllerHeaderExtractionTests
     }
 
     [Fact]
+    public void ExtractForwardedHeaders_HopByHopHeaders_Excluded()
+    {
+        var headers = BuildHeaders(new Dictionary<string, string?>
+        {
+            ["Accept"] = "application/json",
+            ["Connection"] = "Upgrade, HTTP2-Settings, X-Connection-Scoped",
+            ["Upgrade"] = "h2c",
+            ["HTTP2-Settings"] = "AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA",
+            ["Keep-Alive"] = "timeout=5",
+            ["TE"] = "trailers",
+            ["Trailer"] = "Expires",
+            ["Transfer-Encoding"] = "chunked",
+            ["Proxy-Connection"] = "keep-alive",
+            ["Proxy-Authenticate"] = "Basic",
+            ["Proxy-Authorization"] = "Basic abc",
+            ["X-Connection-Scoped"] = "drop-me",
+            ["X-Correlation-Id"] = "keep-me"
+        });
+
+        var result = OpenAIController.ExtractForwardedHeaders(headers);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal("application/json", result["Accept"]);
+        Assert.Equal("keep-me", result["X-Correlation-Id"]);
+    }
+
+    [Fact]
     public void ExtractForwardedHeaders_XForwardedMixedCase_Excluded()
     {
         var headers = BuildHeaders(new Dictionary<string, string?>

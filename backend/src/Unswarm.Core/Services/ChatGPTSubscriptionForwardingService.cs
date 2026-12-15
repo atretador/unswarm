@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Unswarm.Core.Contracts;
+using Unswarm.Core.Helpers;
 using LogLevel = Unswarm.Core.Models.LogLevel;
 
 namespace Unswarm.Core.Services;
@@ -173,11 +174,11 @@ public sealed class ChatGPTSubscriptionForwardingService : IChatGPTSubscriptionF
             upstreamRequest.Headers.TryAddWithoutValidation("OpenAI-Beta", "responses=experimental");
             upstreamRequest.Headers.TryAddWithoutValidation("originator", "unswarm");
 
-            // Forward client headers (excluding structural/security headers that
-            // are already set or recomputed: Authorization, Content-Type, Content-Length, Host).
+            // Forward client headers after stripping structural/security and
+            // hop-by-hop headers. The OAuth credential above is never replaced.
             if (forwardedHeaders is not null)
             {
-                foreach (var (key, value) in forwardedHeaders)
+                foreach (var (key, value) in ForwardedHeaderPolicy.Sanitize(forwardedHeaders))
                 {
                     upstreamRequest.Headers.TryAddWithoutValidation(key, value);
                 }

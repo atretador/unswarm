@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Unswarm.Core.Contracts;
+using Unswarm.Core.Helpers;
 using LogLevel = Unswarm.Core.Models.LogLevel;
 
 namespace Unswarm.Core.Services;
@@ -46,6 +47,20 @@ public sealed class CloudForwardingService : ICloudForwardingService
         Dictionary<string, string>? forwardedHeaders = null)
     {
         var startTime = _clock.UtcNow;
+
+        // Never forward an empty body upstream — providers answer with an opaque
+        // 422 that hides which hop lost the payload.
+        if (string.IsNullOrWhiteSpace(requestBody))
+        {
+            _logStore.Enqueue(LogLevel.Warn, "cloud-proxy",
+                $"Empty request body for model {modelId}");
+            return new CloudForwardResponse
+            {
+                StatusCode = 400,
+                ContentType = "application/json",
+                Body = ToErrorStream(400, "Request body is empty")
+            };
+        }
 
         // ── 1. Parse model id ──────────────────────────────────────────
         // Format: cloud/<providerName>/<rest-of-model>
@@ -191,11 +206,11 @@ public sealed class CloudForwardingService : ICloudForwardingService
             };
             upstreamRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-            // Forward client headers (excluding structural/security headers that
-            // are already set or recomputed: Authorization, Content-Type, Content-Length, Host).
+            // Forward client headers after stripping structural/security and
+            // hop-by-hop headers. The provider credential above is never replaced.
             if (forwardedHeaders is not null)
             {
-                foreach (var (key, value) in forwardedHeaders)
+                foreach (var (key, value) in ForwardedHeaderPolicy.Sanitize(forwardedHeaders))
                 {
                     upstreamRequest.Headers.TryAddWithoutValidation(key, value);
                 }

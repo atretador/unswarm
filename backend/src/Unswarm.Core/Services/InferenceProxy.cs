@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Unswarm.Core.Contracts;
+using Unswarm.Core.Helpers;
 using Unswarm.Core.Models;
 using Unswarm.Core.Services.Remote;
 using LogLevel = Unswarm.Core.Models.LogLevel;
@@ -910,7 +911,7 @@ public sealed class InferenceProxy : IInferenceProxy
             };
             if (request.ForwardedHeaders is not null)
             {
-                foreach (var (key, value) in request.ForwardedHeaders)
+                foreach (var (key, value) in ForwardedHeaderPolicy.Sanitize(request.ForwardedHeaders))
                 {
                     sendRequest.Headers.TryAddWithoutValidation(key, value);
                 }
@@ -952,7 +953,7 @@ public sealed class InferenceProxy : IInferenceProxy
         };
         if (request.ForwardedHeaders is not null)
         {
-            foreach (var (key, value) in request.ForwardedHeaders)
+            foreach (var (key, value) in ForwardedHeaderPolicy.Sanitize(request.ForwardedHeaders))
             {
                 sendRequest2.Headers.TryAddWithoutValidation(key, value);
             }

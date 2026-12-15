@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -324,6 +325,25 @@ public sealed class OpenAIController : ControllerBase
         return await HandleInferenceAsync(ct);
     }
 
+    private async Task<(string Body, IActionResult? Error)> ReadRequestBodyAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var buffer = new MemoryStream();
+            await Request.Body.CopyToAsync(buffer, ct);
+            return (Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length), null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return (string.Empty, StatusCode(499));
+        }
+        catch (Exception ex) when (ex is BadHttpRequestException or IOException or InvalidDataException)
+        {
+            _logStore.Enqueue(LogLevel.Warn, "proxy", $"Request body unreadable: {ex.Message}");
+            return (string.Empty, BadRequest(LocalizedError.Create("request.bodyUnreadable")));
+        }
+    }
+
     private async Task<IActionResult> HandleInferenceAsync(CancellationToken ct)
     {
         // Usage attribution: ApiKeyAuthMiddleware stamps the managed key identity
@@ -331,8 +351,9 @@ public sealed class OpenAIController : ControllerBase
         string? apiKeyId = User.FindFirst("unswarm:key-id")?.Value;
         string? apiKeyName = apiKeyId is null ? null : User.FindFirst(ClaimTypes.Name)?.Value;
 
-        using var reader = new StreamReader(Request.Body);
-        var rawBody = await reader.ReadToEndAsync(ct);
+        var (rawBody, readError) = await ReadRequestBodyAsync(ct);
+        if (readError is not null)
+            return readError;
 
         string modelName;
         bool isStream;
@@ -352,9 +373,9 @@ public sealed class OpenAIController : ControllerBase
         }
 
         // Extract client headers to forward to upstream engines.
-        // Excludes structural/security headers: Authorization (unswarm API key),
-        // Content-Type/Content-Length (recomputed by request builder), Host (recomputed per upstream URL).
-        // ASP.NET Core already strips hop-by-hop headers before they reach the controller.
+        // Hop-by-hop headers (including h2c upgrade headers and anything named in
+        // Connection) are stripped so clients like Java HttpClient can upgrade
+        // without corrupting the forwarded request.
         var forwardedHeaders = ExtractForwardedHeaders(Request.Headers);
 
         // Per-key model access control: enforced here (not in the middleware)
@@ -815,25 +836,27 @@ public sealed class OpenAIController : ControllerBase
     /// Extracts client HTTP headers to forward to upstream engines.
     /// Excludes structural/security headers that are either set by the request
     /// builder (Content-Type, Content-Length), recomputed per upstream URL (Host),
-    /// or are the unswarm API key (Authorization).
-    /// ASP.NET Core already strips hop-by-hop headers before the controller.
+    /// or are the unswarm API key (Authorization), plus hop-by-hop headers
+    /// (RFC 9110 §7.6.1) including any token named in the Connection header.
     /// </summary>
     public static Dictionary<string, string> ExtractForwardedHeaders(IHeaderDictionary headers)
     {
-        const string excludePrefix = "X-Forwarded-";
+        var connectionValues = new List<string>();
+        if (headers.TryGetValue("Connection", out var connectionHeader))
+        {
+            foreach (var value in connectionHeader)
+            {
+                if (value is not null)
+                    connectionValues.Add(value);
+            }
+        }
+        var connectionNamed = ForwardedHeaderPolicy.ParseConnectionTokens(connectionValues);
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var header in headers)
         {
-            // Skip structural/security headers
-            if (header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-                header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) ||
-                header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
-                header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
-                header.Key.StartsWith(excludePrefix, StringComparison.OrdinalIgnoreCase))
-            {
+            if (!ForwardedHeaderPolicy.ShouldForward(header.Key, connectionNamed))
                 continue;
-            }
 
             // Take the first value (most headers are single-valued)
             var value = header.Value.FirstOrDefault();

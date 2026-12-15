@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Unswarm.Core.Contracts;
@@ -116,6 +117,105 @@ public sealed class InferenceProxyHostTests
 
         Assert.Equal(200, response.StatusCode);
         Assert.Contains(port, _healthChecker.CheckedPorts);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_LocalForwarding_StripsHopByHopHeadersAndRecomputesContentLength()
+    {
+        var (regId, _) = await SeedHostRegisteredContainer();
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _host.ListedContainers =
+        [
+            new ContainerInfo
+            {
+                Id = "host-hop",
+                ModelId = "vllm-serve",
+                ModelName = "vllm-serve",
+                Status = ContainerStatus.Running,
+                Port = port,
+                RegisteredRuntimeId = regId
+            }
+        ];
+
+        var capturedRequest = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                var stream = client.GetStream();
+                using var buffer = new MemoryStream();
+                var chunk = new byte[1024];
+                int headerEnd = -1;
+                int contentLength = -1;
+                while (true)
+                {
+                    var read = await stream.ReadAsync(chunk);
+                    if (read <= 0) break;
+                    buffer.Write(chunk, 0, read);
+                    var bytes = buffer.ToArray();
+                    if (headerEnd < 0)
+                    {
+                        var text = Encoding.ASCII.GetString(bytes);
+                        var idx = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                        if (idx >= 0)
+                        {
+                            headerEnd = idx + 4;
+                            foreach (var line in text[..idx].Split("\r\n"))
+                            {
+                                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                                    contentLength = int.Parse(line["Content-Length:".Length..].Trim());
+                            }
+                        }
+                    }
+                    if (headerEnd >= 0 && (contentLength < 0 || bytes.Length >= headerEnd + contentLength))
+                        break;
+                }
+                capturedRequest.TrySetResult(Encoding.UTF8.GetString(buffer.ToArray()));
+
+                const string responseBody = """{"id":"local-ok","choices":[],"usage":{"completion_tokens":2}}""";
+                var response = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(responseBody)}\r\nConnection: close\r\n\r\n{responseBody}";
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(response));
+            }
+            catch (Exception ex)
+            {
+                capturedRequest.TrySetException(ex);
+            }
+        });
+
+        var request = MakeRequest("llama-3-8b");
+        request.ForwardedHeaders = new Dictionary<string, string>
+        {
+            ["Connection"] = "Upgrade, HTTP2-Settings, X-Connection-Scoped",
+            ["Upgrade"] = "h2c",
+            ["HTTP2-Settings"] = "AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA",
+            ["Transfer-Encoding"] = "chunked",
+            ["Content-Length"] = "999",
+            ["Authorization"] = "Bearer caller-secret",
+            ["X-Connection-Scoped"] = "drop",
+            ["X-Trace-Id"] = "trace-1"
+        };
+
+        var proxy = CreateProxy();
+        var upstream = await proxy.InvokeAsync(request);
+        Assert.Equal(200, upstream.StatusCode);
+
+        var raw = await capturedRequest.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.DoesNotContain("Transfer-Encoding", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Connection: Upgrade", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\r\nUpgrade:", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("HTTP2-Settings", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("X-Connection-Scoped", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Authorization:", raw, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("X-Trace-Id: trace-1", raw, StringComparison.OrdinalIgnoreCase);
+
+        var expectedLength = Encoding.UTF8.GetByteCount(request.OriginalJson);
+        Assert.Contains($"Content-Length: {expectedLength}", raw, StringComparison.OrdinalIgnoreCase);
+        var headerEnd = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        var sentBody = raw[(headerEnd + 4)..];
+        Assert.Equal(request.OriginalJson, sentBody);
     }
 
     /// <summary>

@@ -300,6 +300,82 @@ public sealed class CloudForwardingServiceTests : IAsyncLifetime
         Assert.True(_handler.Requests[0].Headers.Contains("X-Trace-Id"));
     }
 
+    [Fact]
+    public async Task ForwardAsync_StripsHopByHopAndCallerAuthHeaders_RecomputesContentLength()
+    {
+        _providerStore.SeedProvider("cp-1", "openai", "https://api.openai.com/v1");
+
+        _handler.ResponseQueue.Enqueue(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true}""", Encoding.UTF8, "application/json")
+        });
+
+        var body = """{"model":"cloud/openai/gpt-4o","messages":[{"role":"user","content":"hi"}]}""";
+        var headers = new Dictionary<string, string>
+        {
+            ["Connection"] = "Upgrade, HTTP2-Settings, X-Connection-Scoped",
+            ["Upgrade"] = "h2c",
+            ["HTTP2-Settings"] = "AAEAAEAAAAIAAAAAAAMAAAAAAAQBAAAAAAUAAEAAAAYABgAA",
+            ["Keep-Alive"] = "timeout=5",
+            ["TE"] = "trailers",
+            ["Trailer"] = "Expires",
+            ["Transfer-Encoding"] = "chunked",
+            ["Proxy-Connection"] = "keep-alive",
+            ["Proxy-Authenticate"] = "Basic",
+            ["Proxy-Authorization"] = "Basic abc",
+            ["X-Connection-Scoped"] = "drop",
+            ["Authorization"] = "Bearer caller-key",
+            ["Content-Length"] = "999",
+            ["Content-Type"] = "text/plain",
+            ["Host"] = "evil.example",
+            ["Accept"] = "application/json",
+            ["X-Custom-Header"] = "custom-value"
+        };
+
+        var response = await _service.ForwardAsync(
+            "cloud/openai/gpt-4o", body, "/v1/chat/completions", false, CancellationToken.None, headers);
+
+        Assert.Equal(200, response.StatusCode);
+        var request = Assert.Single(_handler.Requests);
+        Assert.True(request.Headers.Contains("Accept"));
+        Assert.True(request.Headers.Contains("X-Custom-Header"));
+        var sentHeaderNames = request.Headers.Select(h => h.Key)
+            .Concat(request.Content!.Headers.Select(h => h.Key))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var blocked in new[]
+        {
+            "Connection", "Upgrade", "HTTP2-Settings", "Keep-Alive", "TE", "Trailer",
+            "Transfer-Encoding", "Proxy-Connection", "Proxy-Authenticate",
+            "Proxy-Authorization", "X-Connection-Scoped", "Authorization"
+        })
+        {
+            if (blocked == "Authorization")
+                continue; // provider credential replaces the caller's Authorization
+            Assert.DoesNotContain(blocked, sentHeaderNames);
+        }
+        Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
+        Assert.Equal("sk-decrypted-test-key", request.Headers.Authorization.Parameter);
+        Assert.Equal("application/json", request.Content!.Headers.ContentType!.MediaType);
+
+        var sentBody = await request.Content.ReadAsStringAsync();
+        Assert.False(string.IsNullOrWhiteSpace(sentBody));
+        Assert.Contains(""""content":"hi"""", sentBody);
+        Assert.Equal(Encoding.UTF8.GetByteCount(sentBody), request.Content.Headers.ContentLength);
+    }
+
+    [Fact]
+    public async Task ForwardAsync_EmptyBody_Returns400WithoutCallingUpstream()
+    {
+        _providerStore.SeedProvider("cp-1", "openai", "https://api.openai.com/v1");
+
+        var response = await _service.ForwardAsync(
+            "cloud/openai/gpt-4o", "   ", "/v1/chat/completions", false, CancellationToken.None);
+
+        Assert.Equal(400, response.StatusCode);
+        Assert.Contains("empty", await ReadBody(response), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_handler.Requests);
+    }
+
     // ── Auth header ──────────────────────────────────────────────────
 
     [Fact]

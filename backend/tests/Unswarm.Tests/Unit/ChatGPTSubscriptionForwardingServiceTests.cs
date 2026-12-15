@@ -102,6 +102,43 @@ public sealed class ChatGPTSubscriptionForwardingServiceTests
         Assert.Contains("\"model\":\"gpt-5\"", await request.Content!.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task ForwardAsync_StripsHopByHopAndCallerAuthHeaders_KeepsProviderAuth()
+    {
+        _store.Seed("prov-1", "chatgpt", authType: 1, tokens: Tokens(DateTimeOffset.UtcNow.AddHours(1)));
+        _http.Handler = _ => Sse("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\ndata: [DONE]\n\n");
+        var headers = new Dictionary<string, string>
+        {
+            ["Connection"] = "Upgrade, X-Hop",
+            ["Upgrade"] = "h2c",
+            ["HTTP2-Settings"] = "settings",
+            ["Transfer-Encoding"] = "chunked",
+            ["X-Hop"] = "drop",
+            ["Authorization"] = "Bearer caller-key",
+            ["X-Correlation-Id"] = "keep"
+        };
+
+        var (service, provider) = Create();
+        await using (provider)
+        {
+            using var stream = await service.ForwardAsync(
+                "cloud/chatgpt/gpt-5", RequestBody, "/v1/chat/completions", true, CancellationToken.None, headers);
+            _ = await ReadAllAsync(stream);
+        }
+
+        var request = Assert.Single(_http.Requests);
+        Assert.True(request.Headers.Contains("X-Correlation-Id"));
+        Assert.False(request.Headers.Contains("Connection"));
+        Assert.False(request.Headers.Contains("Upgrade"));
+        Assert.False(request.Headers.Contains("HTTP2-Settings"));
+        Assert.False(request.Headers.Contains("Transfer-Encoding"));
+        Assert.False(request.Headers.Contains("X-Hop"));
+        Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
+        Assert.Equal("access", request.Headers.Authorization.Parameter);
+        Assert.Equal("application/json", request.Content!.Headers.ContentType!.MediaType);
+        Assert.False(string.IsNullOrWhiteSpace(await request.Content.ReadAsStringAsync()));
+    }
+
     // ── Validation / resolution errors ─────────────────────────────────
 
     [Fact]

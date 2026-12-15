@@ -31,6 +31,7 @@
   "cloudProviders.connectFailed": "Falha ao conectar ao provedor.",
   "cloudProviders.requestTimeout": "Requisição upstream expirou.",
   "cloudProviders.upstreamError": "Upstream retornou {{statusCode}}",
+  "request.bodyUnreadable": "Não foi possível ler o corpo da requisição",
   "inference.invalidJson": "JSON inválido: campo 'model' obrigatório",
   "inference.modelAccessDenied": "A chave de API não tem acesso ao modelo '{{model}}'.",
   "inference.cloudRequestFailed": "Requisição cloud falhou",
