@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:22301:5014"
+      # WireGuard (VPN) address so phones on the VPN can reach the UI.
+      - "10.0.0.2:22301:5014"
     volumes:
       # Persistent app data: SQLite DB + DataProtection key ring
       # ($HOME=/data → /data/.config/unswarm/unswarm.db and .../keys).

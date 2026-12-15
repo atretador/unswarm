@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/.local/share/unswarm/app
 Environment=DOTNET_ROOT=%h/.dotnet
-Environment=ASPNETCORE_URLS=http://127.0.0.1:22301
+Environment=ASPNETCORE_URLS=http://127.0.0.1:22301;http://10.0.0.2:22301
 Environment=ContainerHost__Host=127.0.0.1
 Environment=HostScripts__Directory=%h/.config/unswarm/scripts
 ExecStart=%h/.dotnet/dotnet Unswarm.Api.dll
