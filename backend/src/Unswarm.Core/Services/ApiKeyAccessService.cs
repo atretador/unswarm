@@ -11,7 +11,8 @@ namespace Unswarm.Core.Services;
 /// <see cref="KeyAccess"/> lists allowed cloud providers and exact model ids;
 /// both arrays empty means unrestricted. Matching rules:
 ///  - "cloud/&lt;provider&gt;/&lt;model&gt;" → allowed when &lt;provider&gt; is in
-///    Providers OR the full id is in Models.
+///    Providers OR the full id is in Models. Bare &lt;model&gt; entries in Models
+///    are also accepted for compatibility with grants saved by older catalog UIs.
 ///  - local model → allowed when the model id is in Models OR its owning
 ///    registered runtime's display name is in Providers.
 /// Unknown keys fail closed. A key whose stored AccessJson is malformed fails
@@ -125,8 +126,14 @@ public sealed class ApiKeyAccessService : IApiKeyAccessService
         if (modelName.StartsWith("cloud/", StringComparison.Ordinal))
         {
             var provider = ExtractCloudProviderName(modelName);
-            return (provider is not null && Contains(access.Providers, provider))
-                || Contains(access.Models, modelName);
+            if (provider is not null && Contains(access.Providers, provider))
+                return true;
+            if (Contains(access.Models, modelName))
+                return true;
+            // Compatibility: older key UIs saved catalog bare cloud model ids
+            // (without the "cloud/<provider>/" prefix) into Models.
+            var bareModel = ExtractCloudModelName(modelName);
+            return bareModel is not null && Contains(access.Models, bareModel);
         }
 
         // Router model: "router/<profileName>".
@@ -159,6 +166,14 @@ public sealed class ApiKeyAccessService : IApiKeyAccessService
         var rest = modelName["cloud/".Length..];
         var slashIdx = rest.IndexOf('/');
         return slashIdx > 0 ? rest[..slashIdx] : null;
+    }
+
+    /// <summary>Model id from "cloud/&lt;provider&gt;/&lt;model&gt;", or null.</summary>
+    private static string? ExtractCloudModelName(string modelName)
+    {
+        var rest = modelName["cloud/".Length..];
+        var slashIdx = rest.IndexOf('/');
+        return slashIdx > 0 && slashIdx < rest.Length - 1 ? rest[(slashIdx + 1)..] : null;
     }
 
     /// <summary>Profile name from "router/&lt;profileName&gt;", or null.</summary>

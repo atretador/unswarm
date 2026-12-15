@@ -18,10 +18,10 @@ public sealed class ApiKeyControllerTests
     /// Controller with an Admin cookie principal installed. Inference/Agent key
     /// lifecycle now requires Admin, so tests that exercise those paths use this.
     /// </summary>
-    private static ApiKeyController CreateController(IApiKeyStore? store = null)
+    private static ApiKeyController CreateController(IApiKeyStore? store = null, ICloudProviderStore? cloudProviders = null)
     {
         var controller = new ApiKeyController(
-            store ?? NewStore(), new StubCloudProviderStore(), new StubContainerRegistry(), new StubRouterProfileStore(),
+            store ?? NewStore(), cloudProviders ?? new StubCloudProviderStore(), new StubContainerRegistry(), new StubRouterProfileStore(),
             new LoggerFactory().CreateLogger<ApiKeyController>());
         controller.ControllerContext = new ControllerContext
         {
@@ -37,6 +37,7 @@ public sealed class ApiKeyControllerTests
     /// <summary>Minimal ICloudProviderStore for controller tests: one configured provider.</summary>
     private sealed class StubCloudProviderStore : ICloudProviderStore
     {
+        public List<string> ModelIds { get; } = [];
         public Task CreateAsync(string name, string baseUrl, string apiKeyPlaintext, string apiKeyHint, CancellationToken ct = default) => Task.CompletedTask;
         public Task CreateAsync(string name, string baseUrl, string? apiKeyPlaintext, string apiKeyHint, int authType, CancellationToken ct = default) => Task.CompletedTask;
         public Task UpdateAsync(string id, string baseUrl, string? apiKeyPlaintext, string? apiKeyHint, CancellationToken ct = default) => Task.CompletedTask;
@@ -50,7 +51,7 @@ public sealed class ApiKeyControllerTests
         public Task SaveModelsAsync(string id, IReadOnlyList<string> modelIds, CancellationToken ct = default) => Task.CompletedTask;
         public Task<CloudProviderReadItem?> GetByNameAsync(string name, CancellationToken ct = default) => Task.FromResult<CloudProviderReadItem?>(null);
         public Task<bool> NameExistsAsync(string name, CancellationToken ct = default) => Task.FromResult(false);
-        public Task<IReadOnlyList<string>> GetModelIdsAsync(string id, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<string>> GetModelIdsAsync(string id, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<string>>(ModelIds);
         public Task SaveModelsAsync(string id, IReadOnlyList<CloudProviderModelMeta> models, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<CloudProviderModelMeta>> GetModelMetasAsync(string id, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<CloudProviderModelMeta>>([]);
         public Task SaveOAuthTokensAsync(string id, string accessTokenCiphertext, string refreshTokenCiphertext, DateTimeOffset? expiresAt, string? chatgptAccountId, CancellationToken ct = default) => Task.CompletedTask;
@@ -405,6 +406,23 @@ public sealed class ApiKeyControllerTests
         var dto = Assert.IsType<KeyAccessDto>(ok.Value);
         Assert.Equal(["openai"], dto.Providers);
         Assert.Equal(["gpt-4o"], dto.Models);
+    }
+
+    [Fact]
+    public async Task SaveAccess_BareCloudModelId_CanonicalizedToFullCloudId()
+    {
+        var store = NewStore();
+        var created = await store.CreateAsync("scoped", ApiKeyScope.Inference);
+        var cloudProviders = new StubCloudProviderStore();
+        cloudProviders.ModelIds.Add("gpt-4o");
+        var ctrl = CreateController(store, cloudProviders);
+
+        var result = await ctrl.SaveAccess(created.Id,
+            new KeyAccessDto { Providers = [], Models = ["gpt-4o"] }, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var dto = Assert.IsType<KeyAccessDto>(ok.Value);
+        Assert.Equal(["cloud/openai/gpt-4o"], dto.Models);
     }
 
     [Fact]

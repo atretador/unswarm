@@ -38,7 +38,6 @@ import type {
   PermissionLevel,
   PermissionMatrix,
   Model,
-  ProviderModelCatalogEntry,
 } from "../../lib/api/types";
 import { CLI_DOMAINS } from "../../lib/api/types";
 import {
@@ -47,84 +46,16 @@ import {
   getProviderModelCatalog,
   putApiKeyAccess,
 } from "./api-keys-api";
+import {
+  parseAccess,
+  serializeDraft,
+  type AccessDraft,
+  type ProviderSelection,
+} from "./access-grants";
 import { formatTokens } from "../metrics/format";
 import { formatNumber } from "../../i18n/format";
 
 // ─── Selection-state model ───────────────────────────────────────
-
-interface ProviderSelection {
-  /** Grant every model of this provider. */
-  all: boolean;
-  /** Individually granted models (only meaningful when all=false). */
-  models: Set<string>;
-}
-
-interface AccessDraft {
-  fullAccess: boolean;
-  providers: Map<string, ProviderSelection>;
-  /** Saved grants referencing models absent from the catalog. */
-  unmatchedModels: string[];
-}
-
-function emptyDraft(catalog: ProviderModelCatalogEntry[]): AccessDraft {
-  const providers = new Map<string, ProviderSelection>();
-  for (const entry of catalog) {
-    providers.set(entry.name, { all: false, models: new Set() });
-  }
-  return { fullAccess: false, providers, unmatchedModels: [] };
-}
-
-/** Wire shape: providers[] grant all their models; models[] are flat grants. */
-function serializeDraft(draft: AccessDraft): ApiKeyAccess {
-  if (draft.fullAccess) return { providers: [], models: [] };
-  const providers: string[] = [];
-  const models = new Set<string>();
-  for (const [name, sel] of draft.providers) {
-    if (sel.all) {
-      providers.push(name);
-      continue;
-    }
-    for (const m of sel.models) models.add(m);
-  }
-  for (const m of draft.unmatchedModels) models.add(m);
-  return { providers, models: [...models] };
-}
-
-function parseAccess(
-  access: ApiKeyAccess,
-  catalog: ProviderModelCatalogEntry[],
-): AccessDraft {
-  const draft = emptyDraft(catalog);
-  const isEmpty =
-    (access.providers?.length ?? 0) === 0 && (access.models?.length ?? 0) === 0;
-  if (isEmpty) return { ...draft, fullAccess: true };
-
-  for (const name of access.providers ?? []) {
-    const sel = draft.providers.get(name);
-    if (!sel) continue; // provider no longer in catalog — stale reference, skip
-    sel.all = true;
-  }
-
-  const ownersByModel = new Map<string, string[]>();
-  for (const entry of catalog) {
-    for (const model of entry.models) {
-      const owners = ownersByModel.get(model) ?? [];
-      owners.push(entry.name);
-      ownersByModel.set(model, owners);
-    }
-  }
-  for (const model of access.models ?? []) {
-    const owners = ownersByModel.get(model);
-    if (!owners || owners.length === 0) {
-      draft.unmatchedModels.push(model);
-      continue;
-    }
-    for (const owner of owners) {
-      draft.providers.get(owner)?.models.add(model);
-    }
-  }
-  return draft;
-}
 
 function countGranted(draft: AccessDraft): number {
   let n = 0;
@@ -514,7 +445,7 @@ export function ManageKeyModal({ open, onOpenChange, apiKey }: ManageKeyModalPro
     setDraft((prev) => {
       if (!prev) return prev;
       const providers = new Map(prev.providers);
-      const sel = providers.get(name) ?? { all: false, models: new Set<string>() };
+      const sel = providers.get(name) ?? { kind: "local" as const, all: false, models: new Set<string>() };
       providers.set(name, { ...sel, ...patch });
       return { ...prev, providers };
     });
@@ -525,7 +456,7 @@ export function ManageKeyModal({ open, onOpenChange, apiKey }: ManageKeyModalPro
     setDraft((prev) => {
       if (!prev) return prev;
       const providers = new Map(prev.providers);
-      const sel = providers.get(providerName) ?? { all: false, models: new Set<string>() };
+      const sel = providers.get(providerName) ?? { kind: "local" as const, all: false, models: new Set<string>() };
       const models = new Set(sel.models);
       if (granted) models.add(model);
       else models.delete(model);
@@ -658,7 +589,7 @@ export function ManageKeyModal({ open, onOpenChange, apiKey }: ManageKeyModalPro
                             {entries.map((entry) => {
                               const sel =
                                 draft.providers.get(entry.name) ??
-                                { all: false, models: new Set<string>() };
+                                { kind: entry.kind, all: false, models: new Set<string>() };
                               const picked = sel.models.size;
                               const some = picked > 0 && !sel.all;
                               const isExpanded = expandedProviders.has(entry.name);

@@ -102,6 +102,17 @@ public sealed class ApiKeyAccessServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LegacyBareCloudModelId_InModels_AllowsThatModelOnly()
+    {
+        var keyId = await SeedKeyAsync("""{"providers":[],"models":["deepseek-ai/DeepSeek-V4.1-Flash-1214"]}""");
+        var svc = CreateService();
+
+        Assert.True(await svc.IsModelAllowedAsync(keyId, "cloud/deepinfra-sosys/deepseek-ai/DeepSeek-V4.1-Flash-1214"));
+        Assert.False(await svc.IsModelAllowedAsync(keyId, "cloud/deepinfra-sosys/deepseek-ai/DeepSeek-V4.1-Flash"));
+        Assert.False(await svc.IsModelAllowedAsync(keyId, "cloud/deepinfra-sosys/Qwen/Qwen3-Next-80B-A3B"));
+    }
+
+    [Fact]
     public async Task LocalModel_MatchesByOwningRuntimeDisplayName_OrExactId()
     {
         await SeedLocalRuntimeAsync("rt-1", "GPU Box A", "llama3-8b", "qwen2-7b");

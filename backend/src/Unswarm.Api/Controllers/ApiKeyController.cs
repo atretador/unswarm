@@ -223,12 +223,10 @@ public sealed class ApiKeyController : ControllerBase
         var providers = (request.Providers ?? []).Select(p => p.Trim()).Where(p => p.Length > 0).Distinct().ToList();
         var models = (request.Models ?? []).Select(m => m.Trim()).Where(m => m.Length > 0).Distinct().ToList();
 
-        if (providers.Count > 200 || models.Count > 500)
-            return BadRequest(LocalizedError.Create("apiKeys.tooManyAccessEntries"));
-
         // Strict validation: every listed provider must be a configured cloud provider,
         // a registered local runtime display name, or a router profile name.
-        var configuredProviders = (await _cloudProviders.ListAsync(ct)).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var configuredCloudProviders = await _cloudProviders.ListAsync(ct);
+        var configuredProviders = configuredCloudProviders.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var runtimeNames = (await _containers.ListAllAsync(ct)).Select(r => r.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var routerNames = (await _routerProfiles.ListAsync(ct)).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var unknown = providers.Where(p => !configuredProviders.Contains(p) && !runtimeNames.Contains(p) && !routerNames.Contains(p)).ToList();
@@ -237,6 +235,48 @@ public sealed class ApiKeyController : ControllerBase
             _logger.LogWarning("Stripping unknown provider(s) from API key access: {Providers}", string.Join(", ", unknown));
             providers = providers.Where(p => !unknown.Contains(p)).ToList();
         }
+
+        // Canonicalize bare cloud model ids (as returned by the provider-model
+        // catalog for pickers) to the "cloud/<provider>/<model>" ids that /v1
+        // serves and access checks match against.
+        var cloudModelGrants = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in configuredCloudProviders)
+        {
+            foreach (var modelId in await _cloudProviders.GetModelIdsAsync(provider.Id, ct))
+            {
+                if (string.IsNullOrWhiteSpace(modelId)) continue;
+                var fullId = $"cloud/{provider.Name}/{modelId}";
+                if (!cloudModelGrants.TryGetValue(modelId, out var grants))
+                {
+                    grants = [];
+                    cloudModelGrants[modelId] = grants;
+                }
+                grants.Add(fullId);
+            }
+        }
+        if (cloudModelGrants.Count > 0)
+        {
+            var canonical = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var model in models)
+            {
+                if (!model.StartsWith("cloud/", StringComparison.Ordinal)
+                    && !model.StartsWith("router/", StringComparison.Ordinal)
+                    && cloudModelGrants.TryGetValue(model, out var grants))
+                {
+                    foreach (var grant in grants)
+                        if (seen.Add(grant)) canonical.Add(grant);
+                }
+                else if (seen.Add(model))
+                {
+                    canonical.Add(model);
+                }
+            }
+            models = canonical;
+        }
+
+        if (providers.Count > 200 || models.Count > 500)
+            return BadRequest(LocalizedError.Create("apiKeys.tooManyAccessEntries"));
 
         var saved = await _keys.SaveAccessAsync(id, new KeyAccess { Providers = providers, Models = models }, ct);
         if (saved is null)
