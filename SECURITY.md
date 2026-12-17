@@ -102,7 +102,11 @@ Before exposing an Unswarm instance on a public URL:
 - **Fail-closed authorization.** Permission checks deny unmapped paths and write
   methods by default; controllers use explicit authorization policies.
 - **Session hardening.** The auth cookie is `HttpOnly`, `SameSite=Strict`, and
-  `Secure`, with 401/403 responses rather than redirects.
+  `Secure` by default (`Auth:CookieSecurePolicy=Always`), with 401/403
+  responses rather than redirects. `Auth__CookieSecurePolicy=SameAsRequest`
+  is an explicit opt-in for trusted HTTP-only LAN/VPN deployments only: the
+  cookie is then `Secure` only on HTTPS requests and travels unencrypted
+  over HTTP. Never set it for internet-facing deployments.
 - **Input handling.** No raw SQL string construction; external commands are
   invoked via argument arrays; host script paths are validated against traversal.
 - **Dependency scanning** (run locally or in CI):

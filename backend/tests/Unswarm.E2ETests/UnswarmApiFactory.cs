@@ -44,15 +44,23 @@ public sealed class UnswarmApiFactory : WebApplicationFactory<Program>
     public FakeDockerControllerRouter Router { get; }
 
     private readonly Settings? _seededSettings;
+    private readonly string? _cookieSecurePolicy;
 
     /// <param name="seededSettings">
     /// Optional Settings seeded into the settings store before the host boots
     /// (e.g. EnableParallelSlotSkip scenarios). Also used to build the DI
     /// SchedulerSettings snapshot so snapshot fields (skipsRemaining) reflect it.
     /// </param>
-    public UnswarmApiFactory(Settings? seededSettings = null)
+    /// <param name="cookieSecurePolicy">
+    /// Optional <c>Auth:CookieSecurePolicy</c> value ("Always"/"https" or
+    /// "SameAsRequest"/"http") injected as host setting, mirroring the
+    /// <c>Auth__CookieSecurePolicy</c> env var in a real deployment.
+    /// Null leaves the shipped default (<c>Always</c>) in place.
+    /// </param>
+    public UnswarmApiFactory(Settings? seededSettings = null, string? cookieSecurePolicy = null)
     {
         _seededSettings = seededSettings;
+        _cookieSecurePolicy = cookieSecurePolicy;
         Router = new FakeDockerControllerRouter(new Dictionary<string, IDockerController>
         {
             ["host"] = HostDocker
@@ -65,6 +73,9 @@ public sealed class UnswarmApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+
+        if (_cookieSecurePolicy is not null)
+            builder.UseSetting("Auth:CookieSecurePolicy", _cookieSecurePolicy);
 
         builder.ConfigureServices(services =>
         {

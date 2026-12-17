@@ -233,8 +233,12 @@ The same reverse proxy should also terminate TLS for browser/dashboard traffic:
 proxy all traffic (`/`, `/api`, `/v1`, `/ws`, `/health`) to the backend over
 `https://`. The backend enables HSTS outside development, so once
 a client has seen an HTTPS response it will refuse plain HTTP — put the TLS
-layer in place before exposing the stack beyond loopback. Cookies are issued
-with `Secure` policy regardless, so dashboard sign-in only works over HTTPS.
+layer in place before exposing the stack beyond loopback. By default cookies
+are issued with `Secure` policy (`Auth__CookieSecurePolicy=Always`), so
+dashboard sign-in only works over HTTPS (or loopback). Only for a trusted
+HTTP-only LAN/VPN deployment, opt in with
+`Auth__CookieSecurePolicy=SameAsRequest` (alias `http`) in `unswarm.env` —
+the session cookie then travels unencrypted over HTTP.
 
 ## Backend as a user systemd service (instead of Docker)
 
@@ -256,6 +260,9 @@ interface without editing the unit, create `~/.config/unswarm/unswarm.env`:
 
 ```bash
 ASPNETCORE_URLS=http://127.0.0.1:22301;http://<lan-or-vpn-ip>:22301
+# Required for dashboard login over that plain-HTTP address (trusted LAN/VPN
+# only — the cookie then travels unencrypted). Omit behind an HTTPS proxy.
+Auth__CookieSecurePolicy=SameAsRequest
 ```
 
 Then apply it:
@@ -267,5 +274,7 @@ systemctl --user restart unswarm
 
 For Docker Compose, set `UNSWARM_BIND_ADDRESS` (and optionally `UNSWARM_PORT`)
 in `.env`. Exposing the backend beyond loopback should be paired with TLS
-termination at a reverse proxy; the auth cookie is `Secure` regardless, so
-dashboard sign-in requires HTTPS.
+termination at a reverse proxy; the auth cookie is `Secure` by default
+(`Auth__CookieSecurePolicy=Always`), so dashboard sign-in requires HTTPS.
+Set `Auth__CookieSecurePolicy=SameAsRequest` only for a trusted HTTP-only
+LAN/VPN deployment (see the TLS note above).

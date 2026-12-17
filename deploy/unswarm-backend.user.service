@@ -10,6 +10,7 @@ Environment=DOTNET_ROOT=%h/.dotnet
 # Loopback-only default. Override ASPNETCORE_URLS (or other settings) per host in
 # %h/.config/unswarm/unswarm.env, e.g.:
 #   ASPNETCORE_URLS=http://127.0.0.1:22301;http://<lan-or-vpn-ip>:22301
+#   Auth__CookieSecurePolicy=SameAsRequest   # only for plain-HTTP LAN/VPN login (trusted networks)
 Environment=ASPNETCORE_URLS=http://127.0.0.1:22301
 EnvironmentFile=-%h/.config/unswarm/unswarm.env
 Environment=ContainerHost__Host=127.0.0.1

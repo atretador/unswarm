@@ -41,6 +41,9 @@ services:
       RUNNING_IN_DOCKER: "true"
       # CORS origins for browser access if not same-origin
       # Cors__AllowedOrigins: https://unswarm.example.com
+      # Auth cookie Secure policy (default Always = HTTPS only). SameAsRequest/http
+      # only for a trusted plain-HTTP LAN/VPN deployment.
+      # Auth__CookieSecurePolicy: ${Auth__CookieSecurePolicy:-Always}
       # Host scripts directory path inside the container (matches the bind mount above).
       HostScripts__Directory: /data/scripts
     healthcheck:

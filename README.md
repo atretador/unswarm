@@ -688,13 +688,15 @@ Environment variables:
 | `ASPNETCORE_URLS` | Listening URLs (semicolon-separated; systemd template defaults to loopback `:22301`, override in `~/.config/unswarm/unswarm.env`) | `http://localhost:5014` |
 | `UNSWARM_BIND_ADDRESS` | Docker Compose host interface to publish the backend on (`127.0.0.1`, a LAN/VPN IP, or `0.0.0.0`) | `127.0.0.1` |
 | `UNSWARM_PORT` | Docker Compose host port for the backend | `22301` |
+| `Auth__CookieSecurePolicy` | Auth-cookie `Secure` policy: `Always`/`https` (default, fail-closed — logins require HTTPS or loopback) or `SameAsRequest`/`http` (cookie `Secure` only on HTTPS requests; opt in only for trusted plain-HTTP LAN/VPN serving). Any other value fails startup. | `Always` |
 
 Settings in `appsettings.json`:
 
 ```json
 {
   "Auth": {
-    "ProtectedPaths": ["/api/agents", "/ws/agent"]
+    "ProtectedPaths": ["/api/agents", "/ws/agent"],
+    "CookieSecurePolicy": "Always"
   },
   "Prometheus": {
     "ScrapeToken": ""
@@ -784,10 +786,16 @@ for the host Docker socket mount and `docker.socket` group setup.
 ### Reverse Proxy / TLS
 
 Terminate TLS at your reverse proxy (Caddy, Traefik, nginx) in front of the
-backend container and proxy WebSocket upgrades through. HTTPS is required:
-the auth cookie is issued with `SecurePolicy.Always`, so logins only work over
-HTTPS. Set `Cors__AllowedOrigins` on the backend if you serve the SPA from a
-different origin than the API; same-origin via the bundled proxy needs no CORS.
+backend container and proxy WebSocket upgrades through. HTTPS is the expected
+setup: by default (`Auth__CookieSecurePolicy=Always`) the auth cookie is
+issued `Secure`, so logins only work over HTTPS (or loopback, which browsers
+treat as a secure context) — browsing to a plain-HTTP LAN/VPN IP otherwise
+loops straight back to `/login`. For a trusted HTTP-only LAN/VPN deployment
+you can explicitly opt in with `Auth__CookieSecurePolicy=SameAsRequest`
+(alias `http`): the cookie is then `Secure` only on HTTPS requests, but it
+travels unencrypted over HTTP, so only do this on a network you trust. Set
+`Cors__AllowedOrigins` on the backend if you serve the SPA from a different
+origin than the API; same-origin via the bundled proxy needs no CORS.
 
 ### Backups
 

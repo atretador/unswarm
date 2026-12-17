@@ -123,13 +123,25 @@ builder.Services.AddScoped<SignInManager<ApplicationUser>>();
 builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme)
     .AddCookie(IdentityConstants.ApplicationScheme);
 
-// Cookie authentication for SPA
+// Cookie authentication for SPA. The auth cookie's Secure policy comes from
+// Auth:CookieSecurePolicy (env Auth__CookieSecurePolicy): "Always"/"https"
+// by default (fail-closed; browsers only send it over HTTPS/loopback), or
+// "SameAsRequest"/"http" to opt in to plain-HTTP serving on a trusted
+// LAN/VPN address. Resolved eagerly so an invalid value fails at startup.
+var authOptions = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
+var cookieSecurePolicy = authOptions.ResolveCookieSecurePolicy();
+if (cookieSecurePolicy != CookieSecurePolicy.Always)
+{
+    Console.WriteLine(
+        $"Warning: Auth:CookieSecurePolicy={authOptions.CookieSecurePolicy} — the auth cookie will not be Secure " +
+        "on HTTP requests. Only use this on a trusted network; prefer HTTPS (Auth__CookieSecurePolicy=Always).");
+}
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.Cookie.Name = ".Unswarm.Auth";
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Strict;
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    options.Cookie.SecurePolicy = cookieSecurePolicy;
     options.ExpireTimeSpan = TimeSpan.FromDays(7);
     options.SlidingExpiration = true;
 
@@ -154,7 +166,7 @@ builder.Services.Configure<ContainerHostOptions>(builder.Configuration.GetSectio
 builder.Services.Configure<HostScriptsOptions>(builder.Configuration.GetSection(HostScriptsOptions.SectionName));
 
 // Auth options (ProtectedPaths for path-scoped API key protection)
-builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection("Auth"));
+builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 
 // Role-free global container-create denylist options (Docker section).
 builder.Services.Configure<DockerPolicyOptions>(builder.Configuration.GetSection(DockerPolicyOptions.SectionName));
